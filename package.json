@@ -1,15 +1,26 @@
 {
   "name": "@matthew-dresden/opencode-anthropic-identity",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "opencode v2 plugin: injects the Claude Code identity system block into anthropic-lane requests so the Anthropic OAuth surface serves them (the community-verified gate; the kyoli-gam anthropic-multi-account emulation distilled to the load-bearing transform)",
   "type": "module",
   "main": "index.js",
   "license": "Apache-2.0",
   "private": false,
-  "files": ["index.js", "src", "LICENSE"],
+  "files": [
+    "index.js",
+    "src",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com/"
+  },
   "scripts": {
     "test": "node --test tests/identity.test.mjs",
-    "lint": "node --check index.js && node --check src/inject.js"
+    "lint": "node --check index.js && node --check src/inject.js && node --check scripts/check-license.mjs && node --check scripts/check-tarball.mjs",
+    "check:tarball": "node scripts/check-tarball.mjs",
+    "check:license": "node scripts/check-license.mjs",
+    "prepare": "bash scripts/security/install-hooks.sh"
   },
   "engines": { "node": ">=20" }
 }

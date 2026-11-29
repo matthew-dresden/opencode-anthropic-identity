@@ -1,22 +1,114 @@
 name: CI
+
 on:
   pull_request:
   push:
     branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  # PR-plane only: a push event carries no pull request title to validate.
+  # Skipped (not failing) on push so the required context stays green on main.
+  pr-title:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-      - run: npm test
+
+      - name: Validate PR title (conventional commits, breaking ! supported)
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 -m ci.validate_pr_title --title "$PR_TITLE"
+
+  # No linter is configured. This job is not a stub: node --check parses
+  # every shipped source file (entrypoint, the injector core, gate scripts)
+  # and fails the job on any syntax error. Same command as npm run lint;
+  # scope widens if a real linter lands.
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
       - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-      - run: npm run lint
+          node-version: "20"
+
+      - name: Syntax check (node --check over shipped sources, same as npm run lint)
+        shell: bash
+        run: npm run lint
+
+  # The prepare lifecycle (scripts/security/install-hooks.sh) carries the F4
+  # CI=true skip, so npm pack never demands gitleaks here; secret enforcement
+  # stays in security.yml with its own pinned binary.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Build artifact check (package must pack cleanly)
+        shell: bash
+        run: npm pack --dry-run
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Unit and behavioral tests (node --test)
+        shell: bash
+        run: npm test
+
+  license-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: License and NOTICE compliance
+        shell: bash
+        run: node scripts/check-license.mjs
+
+  tarball-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Tarball allowlist and leak gates
+        shell: bash
+        run: node scripts/check-tarball.mjs
+
+  # PR-plane only: the gate diffs the version field against the PR base, which
+  # does not exist on a push event. Release-bot PRs are exempt: the release
+  # pipeline owns the version field. The identity comes from the
+  # RELEASE_BOT_LOGIN repo variable and the gate is fail-closed: when the
+  # variable is unset, the exemption matches nobody and the check runs on
+  # every pull request.
+  version-immutability:
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != vars.RELEASE_BOT_LOGIN
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Version immutability (package.json version is release-automation-owned)
+        shell: bash
+        run: python3 -m ci.check_version_immutability --base-ref origin/main

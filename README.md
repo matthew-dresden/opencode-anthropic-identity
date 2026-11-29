@@ -15,3 +15,24 @@ model, and the plugin only rewrites requests it can parse).
 
 Community context: the same gate is why claude-auth-proxy, CLIProxyAPI, and
 the PERMANENT-opencode-anthropic-oauth-fix projects all inject the identity.
+
+## Development
+
+```sh
+npm test            # node --test over the suite
+npm run lint        # node --check over every shipped source (same as CI)
+npm run check:tarball
+npm run check:license
+```
+
+Zero runtime dependencies. Node >= 20.
+
+## Provenance and disclosure
+
+- Original work by Matthew Dresden; Apache-2.0 (see `LICENSE` and `NOTICE`).
+- No credential material ships in this package: the identity line is a
+  public, community-documented constant, and nothing else is embedded.
+
+## License
+
+Apache-2.0
