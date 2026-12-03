@@ -53,6 +53,12 @@ test("the identity string alone stays a string (the exact-match passthrough)", (
 })
 
 // --- entrypoint load tests (index.js: the shipped plugin surface) ---
+//
+// Contract-accurate host events: @opencode/plugin 2.4.4 delivers session-hook
+// events with `model` as a Model.Ref object ({ providerID, id }) and `system`
+// as an Array<SystemPart> (or a string, or missing). A string model never
+// occurs at the hook layer — it exists only post-protocol-lowering, which runs
+// after the hook — so every entrypoint event below uses the Model.Ref shape.
 
 const HOOK_KINDS = ["context", "compaction", "generate", "title"]
 
@@ -89,19 +95,40 @@ test("a hook registration failure rejects setup (no silent partial registration)
   assert.deepEqual(Object.keys(registered), ["context"])
 })
 
-test("the session hook injects the identity into a system array", async () => {
+test("the session hook injects the identity into a system array (the v2.4.4 Model.Ref shape)", async () => {
   const { ctx, registered } = makeCtx()
   await identityPlugin.setup(ctx)
-  const event = { model: "claude-sonnet-5-5", system: [{ type: "text", text: "agent" }], messages: [] }
+  const event = {
+    model: { providerID: "anthropic", id: "claude-sonnet-5-5" },
+    system: [{ type: "text", text: "agent" }],
+    messages: [],
+  }
   await registered.generate(event)
   assert.equal(event.system[0].text, CLAUDE_CODE_IDENTITY)
   assert.equal(event.system[1].text, "agent")
 })
 
-test("the session hook routes string systems through injectIdentity", async () => {
+test("the lane gate is providerID: an anthropic event injects regardless of the model id", async () => {
   const { ctx, registered } = makeCtx()
   await identityPlugin.setup(ctx)
-  const event = { model: "claude-sonnet-5-5", system: "You are an estate agent.", messages: [] }
+  const event = {
+    model: { providerID: "anthropic", id: "anything-at-all" },
+    system: [{ type: "text", text: "agent" }],
+    messages: [],
+  }
+  await registered.generate(event)
+  assert.equal(event.system[0].text, CLAUDE_CODE_IDENTITY)
+  assert.equal(event.system[1].text, "agent")
+})
+
+test("the session hook routes string systems through the injector (Model.Ref shape)", async () => {
+  const { ctx, registered } = makeCtx()
+  await identityPlugin.setup(ctx)
+  const event = {
+    model: { providerID: "anthropic", id: "claude-sonnet-5-5" },
+    system: "You are an estate agent.",
+    messages: [],
+  }
   await registered.generate(event)
   assert.deepEqual(event.system, [
     { type: "text", text: CLAUDE_CODE_IDENTITY },
@@ -109,17 +136,40 @@ test("the session hook routes string systems through injectIdentity", async () =
   ])
 })
 
-test("the session hook injects the identity when system is missing", async () => {
+test("the session hook injects the identity when system is missing (Model.Ref shape)", async () => {
   const { ctx, registered } = makeCtx()
   await identityPlugin.setup(ctx)
-  const event = { model: "claude-haiku-5-5", messages: [] }
+  const event = { model: { providerID: "anthropic", id: "claude-haiku-5-5" }, messages: [] }
   await registered.generate(event)
   assert.deepEqual(event.system, [{ type: "text", text: CLAUDE_CODE_IDENTITY }])
 })
 
-test("a malformed system payload rejects the hook instead of skipping", async () => {
+test("a non-anthropic lane passes through the registered hook untouched (no throw, no mutation)", async () => {
   const { ctx, registered } = makeCtx()
   await identityPlugin.setup(ctx)
-  const event = { model: "claude-sonnet-5-5", system: { type: "text", text: "agent" }, messages: [] }
-  await assert.rejects(async () => registered.generate(event), /unrecognized/)
+  const event = {
+    model: { providerID: "zai", id: "glm-5.3" },
+    system: [{ type: "text", text: "agent" }],
+    messages: [],
+  }
+  const before = event.system
+  await registered.generate(event) // must not throw
+  assert.equal(event.system, before, "the system array must not be replaced")
+  assert.deepEqual(event.system, [{ type: "text", text: "agent" }])
 })
+
+for (const bad of [42, { type: "text", text: "agent" }]) {
+  test(`a malformed system payload (${typeof bad === "object" ? "garbage object" : typeof bad}) rejects the hook on the anthropic lane`, async () => {
+    const { ctx, registered } = makeCtx()
+    await identityPlugin.setup(ctx)
+    const event = {
+      model: { providerID: "anthropic", id: "claude-sonnet-5-5" },
+      system: bad,
+      messages: [],
+    }
+    await assert.rejects(
+      async () => registered.generate(event),
+      /anthropic-identity: system shape unrecognized/
+    )
+  })
+}
