@@ -3,17 +3,21 @@
 // Claude Code identity line. Verified empirically (2026-11-28): the array
 // form with the identity block first passes; the string form with the same
 // text fails; headers, UA, betas, metadata, and tool names are irrelevant.
+//
+// Two entry points, one per lane-detection layer:
+//   - injectIdentity(body): post-protocol-lowering request bodies (model is
+//     a claude- string). Gates on the model string, then delegates to
+//     injectSystemBlock.
+//   - injectSystemBlock(body): the system transform alone, no model gates.
+//     The session-hook adapter lane-gates on the host's Model.Ref
+//     (model.providerID === "anthropic") — a string model never occurs at
+//     the hook layer — so the adapter needs the system handling without the
+//     post-lowering model gates (the lane is the provider, not the id).
 export const CLAUDE_CODE_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude."
 
 const isPlainObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
 
-export function injectIdentity(body) {
-  if (!isPlainObject(body) || typeof body.model !== "string") {
-    return { changed: false, reason: "not a message request" }
-  }
-  if (!body.model.startsWith("claude-")) {
-    return { changed: false, reason: "not a claude model" }
-  }
+export function injectSystemBlock(body) {
   if (body.system == null) {
     body.system = [{ type: "text", text: CLAUDE_CODE_IDENTITY }]
     return { changed: true, reason: "injected (no prior system)" }
@@ -37,4 +41,14 @@ export function injectIdentity(body) {
     return { changed: true, reason: "identity prepended (array system)" }
   }
   return { changed: false, reason: "system shape unrecognized" }
+}
+
+export function injectIdentity(body) {
+  if (!isPlainObject(body) || typeof body.model !== "string") {
+    return { changed: false, reason: "not a message request" }
+  }
+  if (!body.model.startsWith("claude-")) {
+    return { changed: false, reason: "not a claude model" }
+  }
+  return injectSystemBlock(body)
 }
