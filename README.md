@@ -11,7 +11,9 @@ body is literally "Error". This plugin registers the session request hooks
 (context, compaction, generate, title) and unshifts the identity block into
 the assembled system immediately before model dispatch. Idempotent; non-
 claude lanes are untouched (the system injection is harmless text to any
-model, and the plugin only rewrites requests it can parse).
+model). Fail-fast: registration or injection failures throw, and a
+claude-lane request whose system shape the injector cannot recognize fails
+the request loudly rather than passing through un-injected.
 
 Community context: the same gate is why claude-auth-proxy, CLIProxyAPI, and
 the PERMANENT-opencode-anthropic-oauth-fix projects all inject the identity.
