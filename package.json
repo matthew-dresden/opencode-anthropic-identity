@@ -1,6 +1,6 @@
 {
   "name": "@matthew-dresden/opencode-anthropic-identity",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "opencode v2 plugin: injects the Claude Code identity system block into anthropic-lane requests so the Anthropic OAuth surface serves them (the community-verified gate; the kyoli-gam anthropic-multi-account emulation distilled to the load-bearing transform)",
   "type": "module",
   "main": "index.js",
