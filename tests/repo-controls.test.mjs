@@ -142,6 +142,30 @@ function documentedChecksByWorkflow(readmeSection) {
   return documented
 }
 
+/** Lines of one job (by id) of a workflow, from its `  id:` line to the next job. */
+function jobBlock(workflow, id) {
+  const lines = topLevelBlock(workflow, "jobs")
+  const start = lines.findIndex((line) => line === `  ${id}:`)
+  if (start === -1) return ""
+  const end = lines.findIndex((line, index) => index > start && /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line))
+  return lines.slice(start, end === -1 ? undefined : end).join("\n")
+}
+
+/** The raw text blocks of the steps of a job block. */
+function stepsOf(job) {
+  const stepsAt = job.search(/^ {4}steps:\s*$/m)
+  if (stepsAt === -1) return []
+  return job
+    .slice(stepsAt)
+    .split(/^ {6}- /m)
+    .slice(1)
+}
+
+/** `if:` and `continue-on-error:` keys, at job or step level, in non-comment lines. */
+function gatingKeys(text) {
+  return text.split("\n").filter((line) => /^\s*(-\s+)?(if|continue-on-error)\s*:/.test(line))
+}
+
 describe("CODEOWNERS routes every path, and the guarded baseline paths explicitly, to the owner", () => {
   test("the file exists", () => {
     assert.equal(existsSync(codeownersPath), true)
@@ -178,6 +202,24 @@ describe("CODEOWNERS routes every path, and the guarded baseline paths explicitl
     assert.ok(text.includes("GitHub does not request a review from a pull request's own author"))
     assert.ok(text.includes('It blocks a merge only when "Require review from Code Owners" is enabled in branch protection'))
     assert.doesNotMatch(text, /this (file|change) (does not|doesn't) (change|make)/i)
+  })
+
+  test("a broader directory rule comes before every narrower rule inside it, because the last match wins", () => {
+    const patterns = parseCodeowners().map((rule) => rule.pattern)
+    for (const [broaderAt, broader] of patterns.entries()) {
+      if (!broader.endsWith("/")) continue
+      for (const [narrowerAt, narrower] of patterns.entries()) {
+        if (narrower !== broader && narrower.startsWith(broader)) {
+          assert.ok(broaderAt < narrowerAt, `${broader} must come before ${narrower}`)
+        }
+      }
+    }
+    assert.ok(patterns.indexOf("/scripts/") < patterns.indexOf("/scripts/security/"))
+  })
+
+  test("the ordering claim in the comments matches the file", () => {
+    const text = readFileSync(codeownersPath, "utf8").replace(/\n# /g, " ")
+    assert.ok(text.includes("The security kit below is narrower than /scripts/ and so comes after it."))
   })
 
   test("every explicit rule names a path that exists in the repository", () => {
@@ -237,8 +279,8 @@ describe("pull request template carries the verdict gate", () => {
   })
 
   for (const label of fillInLabels) {
-    test(`the Verdict gate has the fill-in label ${label}`, () => {
-      assert.ok(gate().includes(label))
+    test(`the Verdict gate has the fill-in label ${label} as its own bullet`, () => {
+      assert.ok(gate().split("\n").some((line) => line.startsWith(`- ${label}`)))
     })
   }
 
@@ -310,6 +352,21 @@ describe("README documents the repository controls without overstating them", ()
     }
   })
 
+  test("the README pins the gate wording: process policy, the five-judge draft sentence, new commits void verdicts, and the not-required phrase", () => {
+    const text = readmeSection().replace(/\s+/g, " ")
+    assert.ok(text.includes("This is process policy: a merge needs a registered verdict-marker approval from an authorized actor"))
+    assert.doesNotMatch(text, /technically enforced by this repository/i)
+    assert.ok(text.includes("This list does not say which of them are required; that is configured in branch protection settings."))
+    assert.doesNotMatch(text, /all of (these|them) are required/i)
+    const draft = /A PR stays draft until [^.]*\./.exec(text)?.[0] ?? ""
+    assert.notEqual(draft, "", "the stays-draft sentence is missing")
+    assert.ok(draft.includes("verdicts all cover the current head"))
+    for (const judge of judges) {
+      assert.match(draft, new RegExp(`(?<![\\w-])${judge}(?![\\w-])`, "i"), `README stays-draft sentence misses the ${judge} judge`)
+    }
+    assert.ok(text.includes("Any new commit voids prior verdicts."))
+  })
+
   test("says the list covers only this repository's workflows and that some checks are skipped by design", () => {
     const text = readmeSection().replace(/\s+/g, " ")
     assert.match(text, /covers only checks defined in this repository's workflows/)
@@ -329,36 +386,40 @@ describe("README documents the repository controls without overstating them", ()
   })
 })
 
-describe("the new test file is wired into the commands CI runs", () => {
+describe("the new test file is wired into the commands CI runs, and nothing can make a failure pass", () => {
   const testScript = () => JSON.parse(readFileSync(packageJsonPath, "utf8")).scripts?.test ?? ""
 
-  test("npm test runs node --test over tests/repo-controls.test.mjs and the existing identity suite", () => {
-    const tokens = testScript().split(/\s+/)
-    assert.deepEqual(tokens.slice(0, 2), ["node", "--test"])
-    assert.ok(tokens.includes("tests/repo-controls.test.mjs"), "tests/repo-controls.test.mjs missing from the test script")
-    assert.ok(tokens.includes("tests/identity.test.mjs"), "tests/identity.test.mjs missing from the test script")
+  test("npm test is exactly node --test over test files, with nothing chained after it", () => {
+    assert.match(testScript(), /^node --test( tests\/[\w.-]+\.test\.mjs)+$/)
+  })
+
+  test("npm test runs tests/repo-controls.test.mjs once, and the existing identity suite", () => {
+    const tokens = testScript().split(" ")
     assert.equal(tokens.filter((token) => token === "tests/repo-controls.test.mjs").length, 1)
+    assert.ok(tokens.includes("tests/identity.test.mjs"), "tests/identity.test.mjs missing from the test script")
   })
 
   test("every test file the script names exists", () => {
-    const named = testScript().split(/\s+/).filter((token) => token.endsWith(".test.mjs"))
+    const named = testScript().split(" ").filter((token) => token.endsWith(".test.mjs"))
     assert.ok(named.length >= 2)
     assert.deepEqual(named.filter((file) => !existsSync(join(repoRoot, file))), [])
   })
 
-  for (const file of ["ci.yml", "main-validation.yml"]) {
-    test(`${file} runs npm test exactly once`, () => {
-      const workflow = readFileSync(join(workflowDir, file), "utf8")
-      assert.equal(workflow.split("\n").filter((line) => /^\s+run: npm test\s*$/.test(line)).length, 1)
-    })
-  }
+  test("the ci.yml test job runs npm test once, with no if and no continue-on-error on the job or any step", () => {
+    const job = jobBlock(readFileSync(join(workflowDir, "ci.yml"), "utf8"), "test")
+    assert.notEqual(job, "", "ci.yml has no test job")
+    assert.equal(job.split("\n").filter((line) => /^\s+run: npm test\s*$/.test(line)).length, 1)
+    assert.deepEqual(gatingKeys(job), [])
+  })
 
-  test("the test job of ci.yml, which runs on pull requests, is the one that runs npm test", () => {
-    const lines = topLevelBlock(readFileSync(join(workflowDir, "ci.yml"), "utf8"), "jobs")
-    const start = lines.findIndex((line) => line === "  test:")
-    assert.notEqual(start, -1)
-    const end = lines.findIndex((line, index) => index > start && /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line))
-    assert.ok(lines.slice(start, end === -1 ? undefined : end).some((line) => /^\s+run: npm test\s*$/.test(line)))
+  test("the main-validation.yml validate job runs npm test once; its step and job are not made to pass on failure", () => {
+    const job = jobBlock(readFileSync(join(workflowDir, "main-validation.yml"), "utf8"), "validate")
+    assert.notEqual(job, "", "main-validation.yml has no validate job")
+    const testSteps = stepsOf(job).filter((step) => /^\s*run: npm test\s*$/m.test(step))
+    assert.equal(testSteps.length, 1)
+    assert.deepEqual(gatingKeys(testSteps[0]), [])
+    assert.doesNotMatch(job, /continue-on-error/)
+    assert.deepEqual(gatingKeys(job).map((line) => line.trim()), ["if: needs.skip-check.outputs.should_skip != 'true'"])
   })
 })
 
@@ -402,6 +463,12 @@ describe("actionlint workflow reports on every pull request and runs a pinned, v
     const jobLines = topLevelBlock(readWorkflow(), "jobs")
     assert.ok(jobLines.some((line) => /^ {2}actionlint:\s*$/.test(line)))
     assert.deepEqual(jobLines.filter((line) => /^\s*permissions:/.test(line)), [])
+  })
+
+  test("neither the job nor any step has continue-on-error or an if condition", () => {
+    const workflow = readWorkflow()
+    assert.deepEqual(gatingKeys(workflow), [])
+    assert.ok(stepsOf(jobBlock(workflow, "actionlint")).length >= 3)
   })
 
   test("has exactly one job with id actionlint, with no name and no if", () => {
