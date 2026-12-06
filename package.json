@@ -16,7 +16,7 @@
     "registry": "https://npm.pkg.github.com/"
   },
   "scripts": {
-    "test": "node --test tests/identity.test.mjs",
+    "test": "node --test tests/identity.test.mjs tests/repo-controls.test.mjs",
     "lint": "node --check index.js && node --check src/inject.js && node --check scripts/check-license.mjs && node --check scripts/check-tarball.mjs",
     "check:tarball": "node scripts/check-tarball.mjs",
     "check:license": "node scripts/check-license.mjs",
