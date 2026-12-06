@@ -5,7 +5,7 @@
 // the working tree, so deleting or weakening a control fails here.
 import { test, describe } from "node:test"
 import assert from "node:assert/strict"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -32,21 +32,6 @@ const guardedPaths = [
 
 const fillInLabels = ["Head sha:", "CI run (exact head):", "Panel started:", "Judge session ids:"]
 const judges = ["code", "test", "doc", "security", "changes-manifest"]
-
-/** Every check name the workflows in this repository report on a pull request. */
-const reportedChecks = [
-  "pr-title",
-  "lint",
-  "build",
-  "test",
-  "license-check",
-  "tarball-check",
-  "version-immutability",
-  "gitleaks full-history scan",
-  "actionlint",
-  "enable-automerge",
-  "dependabot-auto-merge",
-]
 
 /** SHA-256 of the pinned actionlint v1.7.12 linux_amd64 release tarball. */
 const actionlintSha256 = "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
@@ -109,6 +94,52 @@ function jobSteps(workflow) {
     .slice(stepsAt)
     .split(/^ {6}- /m)
     .slice(1)
+}
+
+const workflowDir = join(repoRoot, ".github/workflows")
+const packageJsonPath = join(repoRoot, "package.json")
+
+/** The jobs of a workflow as { id, name }, where the reported check name is `name:` when set, else the id. */
+function workflowJobs(workflow) {
+  const jobs = []
+  for (const line of topLevelBlock(workflow, "jobs")) {
+    const id = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line)
+    if (id) {
+      jobs.push({ id: id[1], name: id[1] })
+      continue
+    }
+    const explicit = /^ {4}name:\s*(.+?)\s*$/.exec(line)
+    if (explicit && jobs.length > 0) jobs[jobs.length - 1].name = explicit[1].replace(/^(["'])(.*)\1$/, "$2")
+  }
+  return jobs
+}
+
+/**
+ * Workflow file -> the check names it reports on a pull request, read from the real
+ * workflow files: only workflows triggered by pull_request or pull_request_target count.
+ */
+function reportedChecksByWorkflow() {
+  const reported = new Map()
+  for (const file of readdirSync(workflowDir).filter((name) => name.endsWith(".yml")).sort()) {
+    const workflow = readFileSync(join(workflowDir, file), "utf8")
+    const triggers = topLevelBlock(workflow, "on").join("\n")
+    assert.notEqual(triggers, "", `${file}: no block-style top-level on: key`)
+    if (!/^ {2}(pull_request|pull_request_target):/m.test(triggers)) continue
+    const jobs = workflowJobs(workflow)
+    assert.notEqual(jobs.length, 0, `${file}: no jobs found`)
+    reported.set(`.github/workflows/${file}`, jobs.map((job) => job.name))
+  }
+  return reported
+}
+
+/** README status-check lines: `.github/workflows/<file>` -> the backticked names listed after the colon. */
+function documentedChecksByWorkflow(readmeSection) {
+  const documented = new Map()
+  for (const line of readmeSection.split("\n")) {
+    const entry = /^\s+- `(\.github\/workflows\/[^`]+)`: (.+)$/.exec(line)
+    if (entry) documented.set(entry[1], [...entry[2].matchAll(/`([^`]+)`/g)].map((match) => match[1]))
+  }
+  return documented
 }
 
 describe("CODEOWNERS routes every path, and the guarded baseline paths explicitly, to the owner", () => {
@@ -269,11 +300,25 @@ describe("README documents the repository controls without overstating them", ()
     assert.doesNotMatch(text, /this change (does not|doesn't) make/i)
   })
 
-  for (const check of reportedChecks) {
-    test(`names the reported check ${check}`, () => {
-      assert.ok(readmeSection().includes(`\`${check}\``))
-    })
-  }
+  test("documents, per workflow file, exactly the check names the pull request workflows define", () => {
+    const expected = reportedChecksByWorkflow()
+    assert.ok(expected.size > 0)
+    const documented = documentedChecksByWorkflow(readmeSection())
+    assert.deepEqual([...documented.keys()].sort(), [...expected.keys()].sort())
+    for (const [file, names] of expected) {
+      assert.deepEqual([...(documented.get(file) ?? [])].sort(), [...names].sort(), `README checks for ${file}`)
+    }
+  })
+
+  test("says the list covers only this repository's workflows and that some checks are skipped by design", () => {
+    const text = readmeSection().replace(/\s+/g, " ")
+    assert.match(text, /covers only checks defined in this repository's workflows/)
+    assert.match(text, /skipped by design/)
+    assert.match(text, /draft/i)
+    assert.match(text, /Dependabot/)
+    assert.match(text, /release-bot/)
+    assert.match(text, /do not all run on every pull request/)
+  })
 
   test("says which checks are required, and whether a verdict approval is technically enforced, is configured in branch protection settings", () => {
     assert.ok(
@@ -284,33 +329,37 @@ describe("README documents the repository controls without overstating them", ()
   })
 })
 
-describe("every reported check name exists in a workflow", () => {
-  const workflowDir = join(repoRoot, ".github/workflows")
-  const jobNames = () => {
-    const names = new Set()
-    for (const file of [
-      "ci.yml",
-      "security.yml",
-      "actionlint.yml",
-      "automerge.yml",
-      "dependabot-auto-merge.yml",
-    ]) {
-      const text = readFileSync(join(workflowDir, file), "utf8")
-      for (const line of topLevelBlock(text, "jobs")) {
-        const job = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line)
-        if (job) names.add(job[1])
-        const explicit = /^ {4}name:\s*(.+?)\s*$/.exec(line)
-        if (explicit) names.add(explicit[1])
-      }
-    }
-    return names
-  }
+describe("the new test file is wired into the commands CI runs", () => {
+  const testScript = () => JSON.parse(readFileSync(packageJsonPath, "utf8")).scripts?.test ?? ""
 
-  for (const check of reportedChecks) {
-    test(`${check} is a job id or job name in a pull request workflow`, () => {
-      assert.ok(jobNames().has(check), `no workflow job reports "${check}"`)
+  test("npm test runs node --test over tests/repo-controls.test.mjs and the existing identity suite", () => {
+    const tokens = testScript().split(/\s+/)
+    assert.deepEqual(tokens.slice(0, 2), ["node", "--test"])
+    assert.ok(tokens.includes("tests/repo-controls.test.mjs"), "tests/repo-controls.test.mjs missing from the test script")
+    assert.ok(tokens.includes("tests/identity.test.mjs"), "tests/identity.test.mjs missing from the test script")
+    assert.equal(tokens.filter((token) => token === "tests/repo-controls.test.mjs").length, 1)
+  })
+
+  test("every test file the script names exists", () => {
+    const named = testScript().split(/\s+/).filter((token) => token.endsWith(".test.mjs"))
+    assert.ok(named.length >= 2)
+    assert.deepEqual(named.filter((file) => !existsSync(join(repoRoot, file))), [])
+  })
+
+  for (const file of ["ci.yml", "main-validation.yml"]) {
+    test(`${file} runs npm test exactly once`, () => {
+      const workflow = readFileSync(join(workflowDir, file), "utf8")
+      assert.equal(workflow.split("\n").filter((line) => /^\s+run: npm test\s*$/.test(line)).length, 1)
     })
   }
+
+  test("the test job of ci.yml, which runs on pull requests, is the one that runs npm test", () => {
+    const lines = topLevelBlock(readFileSync(join(workflowDir, "ci.yml"), "utf8"), "jobs")
+    const start = lines.findIndex((line) => line === "  test:")
+    assert.notEqual(start, -1)
+    const end = lines.findIndex((line, index) => index > start && /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line))
+    assert.ok(lines.slice(start, end === -1 ? undefined : end).some((line) => /^\s+run: npm test\s*$/.test(line)))
+  })
 })
 
 describe("actionlint workflow reports on every pull request and runs a pinned, verified tool", () => {
@@ -347,6 +396,12 @@ describe("actionlint workflow reports on every pull request and runs a pinned, v
       code(topLevelBlock(workflow, "permissions")).map((line) => line.trim()),
       ["contents: read"],
     )
+  })
+
+  test("the actionlint job has no job-level permissions key, so it inherits contents: read", () => {
+    const jobLines = topLevelBlock(readWorkflow(), "jobs")
+    assert.ok(jobLines.some((line) => /^ {2}actionlint:\s*$/.test(line)))
+    assert.deepEqual(jobLines.filter((line) => /^\s*permissions:/.test(line)), [])
   })
 
   test("has exactly one job with id actionlint, with no name and no if", () => {
