@@ -22,7 +22,5 @@
     "check:license": "node scripts/check-license.mjs",
     "prepare": "bash scripts/security/install-hooks.sh"
   },
-  "engines": {
-    "node": ">=20"
-  }
+  "engines": { "node": ">=20" }
 }
