@@ -63,6 +63,7 @@ Zero runtime dependencies. Node >= 20.
   - `.github/workflows/actionlint.yml`: `actionlint` (runs on every pull request with no path filter, so it always reports)
   - `.github/workflows/automerge.yml`: `enable-automerge`
   - `.github/workflows/dependabot-auto-merge.yml`: `dependabot-auto-merge`
+  - `.github/workflows/verdict-gate.yml`: `verdict-gate` (the release kit's dual-gate merge check, fail-closed until the owner declares the verdict writer and the judge panel posts a verdict attesting the current head)
 
   This list covers only checks defined in this repository's workflows, and some are skipped by design (for example on draft pull requests, for Dependabot or release-bot authors, or on push events), so these checks do not all run on every pull request. This list does not say which of them are required; that is configured in branch protection settings. A test (`tests/repo-controls.test.mjs`) fails if this list drifts from the job names in the workflow files.
 
