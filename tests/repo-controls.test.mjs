@@ -527,3 +527,26 @@ describe("actionlint workflow reports on every pull request and runs a pinned, v
     assert.match(last, /run: \.\/actionlint -color\s*$/)
   })
 })
+
+describe("the verdict gate's required-checks input mirrors the checks the pull-request workflows emit", () => {
+  const gateRequiredChecks = () => {
+    const text = readFileSync(join(repoRoot, ".github/workflows/verdict-gate.yml"), "utf8")
+    const match = /^ *required-checks: "([^"]+)"/m.exec(text)
+    assert.ok(match, "verdict-gate.yml carries a quoted required-checks input")
+    return match[1].split(",").map((name) => name.trim()).filter((name) => name !== "")
+  }
+
+  test("the gate requires exactly the emitted checks minus the documented exclusions", () => {
+    const emitted = new Set([...reportedChecksByWorkflow().values()].flat())
+    // The gate cannot attest itself (its own run is in flight while it runs);
+    // version-immutability is skipped by design for release-bot PRs, so no
+    // verdict could attest it there; the automerge enablement checks are not
+    // branch-protection required. Everything else every pull-request workflow
+    // emits must appear in the gate's required-checks input: a new emitted
+    // check without a gate update fails here instead of silently weakening
+    // what a green verdict attests.
+    const exclusions = new Set(["version-immutability", "enable-automerge", "dependabot-auto-merge", "verdict-gate"])
+    const expected = [...emitted].filter((name) => !exclusions.has(name)).sort()
+    assert.deepEqual([...gateRequiredChecks()].sort(), expected)
+  })
+})
