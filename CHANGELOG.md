@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.6.0] - 2026-12-16
+
+### Maintenance
+
+- the verdict-gate resolve-test steps ride GITHUB_TOKEN, not the anonymous quota (the csm #34 precedent shape) (#20)
+- bind the kit pin - advance to fc6b650 and add the gate-pin binding test (zai #33 adjudication follow-up) (#19)
+- the kit caller grants its nested jobs' contents:read request (AzDO #2961) (#17)
+- v1.5.0 (#14)
+
 ## [1.5.0] - 2026-12-14
 
 ### Maintenance
