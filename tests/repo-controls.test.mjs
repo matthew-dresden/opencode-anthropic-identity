@@ -549,4 +549,11 @@ describe("the verdict gate's required-checks input mirrors the checks the pull-r
     const expected = [...emitted].filter((name) => !exclusions.has(name)).sort()
     assert.deepEqual([...gateRequiredChecks()].sort(), expected)
   })
+
+  test("the gate never skips: sole pull_request trigger with the labeled type, no issue_comment re-run, no job-level if", () => {
+    const text = readFileSync(join(repoRoot, ".github/workflows/verdict-gate.yml"), "utf8")
+    assert.match(text, /^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled\]$/m, "the sole pull_request trigger with the labeled green-flip type is missing")
+    assert.doesNotMatch(text, /^ {2}issue_comment:/m, "the privileged issue_comment re-run is retired by the trigger redesign")
+    assert.doesNotMatch(text, /^ {4}if:/m, "the gate never skips: a job-level if would report Success while skipped")
+  })
 })
