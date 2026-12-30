@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.6.0] - 2026-12-30
+
+### Added
+
+- the dispatch listener and the automerge plane's release emission (AzDO #3249) (#25)
+
+### Maintenance
+
+- correct the custody prose to the srs model of record - the repo-level pair feeds the dispatch mint (#26)
+- pin every action to a commit SHA and align the verdict gate's required checks (AzDO #3114) (#23)
+- port the never-skip gate redesign (pull_request-only, kit pin 9971afac) (#21)
+- the verdict-gate resolve-test steps ride GITHUB_TOKEN, not the anonymous quota (the csm #34 precedent shape) (#20)
+- bind the kit pin - advance to fc6b650 and add the gate-pin binding test (zai #33 adjudication follow-up) (#19)
+- the kit caller grants its nested jobs' contents:read request (AzDO #2961) (#17)
+- v1.5.0 (#14)
+
 ## [1.5.0] - 2026-12-14
 
 ### Maintenance
